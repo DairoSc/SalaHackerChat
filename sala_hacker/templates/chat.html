@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Terminal Chat // D-Xploit Network</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <style>
+        @keyframes textFlicker {
+            0% { opacity: 1; }
+            2% { opacity: 0.8; }
+            4% { opacity: 1; }
+            19% { opacity: 1; }
+            21% { opacity: 0.7; text-shadow: 0 0 10px #00ff00, 3px 0px 1px rgba(255,0,0,0.5), -3px 0px 1px rgba(0,0,255,0.5); }
+            23% { opacity: 1; text-shadow: none; }
+            80% { opacity: 1; }
+            82% { opacity: 0.9; }
+            84% { opacity: 1; }
+            100% { opacity: 1; }
+        }
+
+        body {
+            background-color: #050505; color: #00ff00; font-family: 'Courier New', Courier, monospace;
+            margin: 0; padding: 0; display: flex; justify-content: center; align-items: center; height: 100vh;
+            overflow: hidden; position: relative;
+        }
+
+        body::before {
+            content: " "; display: block; position: absolute; top: 0; left: 0; bottom: 0; right: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%);
+            background-size: 100% 4px; z-index: 100; pointer-events: none;
+        }
+
+        #chat-container {
+            width: 95%; max-width: 900px; height: 90vh; border: 2px solid #00ff00;
+            box-shadow: 0 0 20px rgba(0, 255, 0, 0.3), inset 0 0 15px rgba(0, 255, 0, 0.2);
+            display: flex; flex-direction: column; background-color: #000;
+            animation: textFlicker 5s infinite; position: relative; z-index: 1;
+        }
+
+        #chat-header {
+            border-bottom: 1px solid #00ff00; padding: 15px; display: flex; align-items: center; gap: 15px; background-color: #080808;
+        }
+        #chat-header img { width: 50px; height: 50px; border-radius: 50%; border: 1px solid #00ff00; box-shadow: 0 0 10px #00ff00; }
+        #chat-header h1 { text-shadow: 0 0 5px #00ff00; margin: 0; font-size: 1.5rem; }
+        
+        #chat-window { flex: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+        .message { margin: 5px 0; word-wrap: break-word; text-shadow: 0 0 2px #00ff00; }
+        .system { color: #ff0000; font-style: italic; text-shadow: 0 0 5px #ff0000; }
+        .warning-box { border: 1px solid red; background: rgba(51, 0, 0, 0.8); color: #ff0000; padding: 10px; margin-top: 5px; box-shadow: 0 0 10px red; }
+        
+        #input-area { border-top: 1px solid #00ff00; display: flex; padding: 10px; background-color: #050505; align-items: center; }
+        #message-input { flex: 1; background: transparent; border: none; color: #00ff00; font-family: inherit; font-size: 1rem; padding: 10px; outline: none; text-shadow: 0 0 3px #00ff00; }
+        .master-crown { color: gold; text-shadow: 0 0 5px gold; margin-right: 5px; }
+        
+        #attach-btn {
+            background: transparent; color: #00ff00; border: 1px solid #00ff00;
+            font-family: inherit; font-weight: bold; cursor: pointer; padding: 5px 10px; margin-right: 10px; transition: 0.2s;
+        }
+        #attach-btn:hover { background: #00ff00; color: #000; box-shadow: 0 0 10px #00ff00; }
+        .chat-media { max-width: 250px; border: 1px solid #00ff00; border-radius: 4px; margin-top: 8px; display: block; filter: contrast(1.2) grayscale(0.2); }
+
+        @media (max-width: 600px) {
+            #chat-container { width: 100%; height: 100vh; border: none; box-shadow: none; }
+            #chat-header h1 { font-size: 1rem; }
+        }
+    </style>
+</head>
+<body>
+    <div id="chat-container">
+        <div id="chat-header">
+            <img src="/static/descarga.jpg" alt="Logo">
+            <h1>Conexión Establecida // Protocolo Seguro</h1>
+            <a href="/logout" style="margin-left:auto; color:#00ff00; text-decoration:none;">[SALIR]</a>
+        </div>
+        <div id="chat-window">
+            <div class="message" style="color: #00ff00;">Iniciando sistema... OK.</div>
+            <div class="message" style="color: #00ff00;">Canal multimedia habilitado... OK.</div>
+        </div>
+        <div id="input-area">
+            <button id="attach-btn" title="Adjuntar archivo">[+]</button>
+            <input type="file" id="media-input" accept="image/*,video/mp4,video/webm" style="display: none;">
+            <span style="font-weight: bold; text-shadow: 0 0 5px #00ff00;">root@hacker:~$</span>
+            <input type="text" id="message-input" placeholder="Escribe un mensaje o comando..." autocomplete="off" autofocus>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        const chatWindow = document.getElementById('chat-window');
+        const messageInput = document.getElementById('message-input');
+        const attachBtn = document.getElementById('attach-btn');
+        const mediaInput = document.getElementById('media-input');
+        const miNombre = "{{ usuario.nombre_anonimo }}"; 
+
+        socket.on('recibir_mensaje', function(data) {
+            const msgDiv = document.createElement('div');
+            msgDiv.classList.add('message');
+            const corona = data.es_master ? '<span class="master-crown">👑 MASTER</span>' : '';
+            msgDiv.innerHTML = `<div style="display:flex; align-items:flex-start; gap:10px; margin-top:5px;">
+                    <img src="${data.avatar}" style="width:30px; height:30px; border-radius:50%; border:1px solid #00ff00; margin-top:2px;">
+                    <div style="display:flex; flex-direction:column;">
+                        <span>${corona} [${data.usuario}]:</span> 
+                        <span style="color:#fff;">${data.texto}</span>
+                    </div>
+                </div>`;
+            chatWindow.appendChild(msgDiv);
+            chatWindow.scrollTop = chatWindow.scrollHeight;
+        });
+
+        socket.on('sistema_msg', function(data) {
+            const msgDiv = document.createElement('div');
+            msgDiv.classList.add('message', 'system');
+            msgDiv.innerHTML = `> [SISTEMA]: ${data.texto}`;
+            chatWindow.appendChild(msgDiv);
+            chatWindow.scrollTop = chatWindow.scrollHeight;
+        });
+
+        socket.on('accion_admin', function(data) {
+            if (data.usuario === miNombre) {
+                if (data.accion === 'kick') { alert("HAS SIDO EXPULSADO."); window.location.href = '/logout'; }
+                else if (data.accion === 'warn') {
+                    const msgDiv = document.createElement('div');
+                    msgDiv.innerHTML = `<div class="warning-box">⚠️ ADVERTENCIA DEL MASTER: ${data.mensaje}</div>`;
+                    chatWindow.appendChild(msgDiv);
+                    chatWindow.scrollTop = chatWindow.scrollHeight;
+                }
+            }
+        });
+
+        messageInput.addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') {
+                const text = messageInput.value.trim();
+                if (text !== '') { socket.emit('enviar_mensaje', { 'texto': text }); messageInput.value = ''; }
+            }
+        });
+
+        attachBtn.addEventListener('click', () => { mediaInput.click(); });
+
+        mediaInput.addEventListener('change', function() {
+            const file = this.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    if (file.type.startsWith('image/')) {
+                        const img = new Image();
+                        img.onload = function() {
+                            const canvas = document.createElement('canvas');
+                            canvas.width = 500; canvas.height = img.height * (500 / img.width);
+                            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                            socket.emit('enviar_mensaje', { 'texto': `<i>[Imagen enviada]</i><br><img src="${canvas.toDataURL('image/jpeg', 0.7)}" class="chat-media">` });
+                        };
+                        img.src = e.target.result;
+                    } else if (file.type.startsWith('video/')) {
+                        socket.emit('enviar_mensaje', { 'texto': `<i>[Video enviado]</i><br><video src="${e.target.result}" class="chat-media" controls></video>` });
+                    }
+                };
+                reader.readAsDataURL(file);
+                this.value = '';
+            }
+        });
+    </script>
+</body>
+</html>
